@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>智慧簽到與防代簽管理系統</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <style>
+        :root {
+            --primary: #2ecc71;
+            --danger: #e74c3c;
+            --dark: #2c3e50;
+            --warning: #f1c40f;
+            --secondary: #95a5a6;
+            --info: #3498db;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'PingFang TC', sans-serif; }
+        body { background-color: #f0f2f5; color: var(--dark); padding: 15px; }
+        .container { max-width: 550px; margin: 0 auto; background: white; padding: 20px; border-radius: 12px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
+        h2, h3 { margin-bottom: 15px; text-align: center; color: var(--dark); }
+        
+        /* 導覽頁籤 */
+        .nav-tabs { display: flex; margin-bottom: 20px; border-bottom: 2px solid #ddd; background: #eef1f6; border-radius: 6px; padding: 4px; }
+        .tab { flex: 1; text-align: center; padding: 10px; cursor: pointer; font-weight: bold; color: #666; border-radius: 4px; font-size: 14px; }
+        .tab.active { color: white; background: var(--dark); }
+        .panel { display: none; }
+        .panel.active { display: block; }
+        
+        /* 表單元素 */
+        input, textarea { width: 100%; padding: 12px; margin-bottom: 15px; border: 1px solid #ddd; border-radius: 6px; font-size: 16px; }
+        textarea { resize: vertical; height: 120px; font-family: monospace; line-height: 1.5; }
+        label { font-weight: bold; display: block; margin-bottom: 8px; font-size: 14px; }
+        
+        /* 按鈕樣式 */
+        .btn-group { display: flex; gap: 10px; margin-bottom: 15px; }
+        button { width: 100%; padding: 14px; background: var(--primary); color: white; border: none; border-radius: 6px; font-size: 16px; font-weight: bold; cursor: pointer; }
+        button:active { transform: scale(0.98); }
+        button:disabled { background: #ccc; cursor: not-allowed; }
+        .btn-danger { background: var(--danger); }
+        .btn-info { background: var(--info); }
+        .btn-save { background: #27ae60; margin-bottom: 15px; } /* 儲存專用深綠色 */
+        
+        /* 提示區域 */
+        .security-banner { background: #fff3cd; color: #856404; padding: 10px; border-radius: 6px; font-size: 13px; margin-bottom: 15px; border: 1px solid #ffeeba; }
+        .privileged-banner { background: #e8f4fd; color: #1f618d; padding: 10px; border-radius: 6px; font-size: 13px; margin-bottom: 15px; border: 1px solid #d4e6f1; text-align: center; font-weight: bold; }
+        
+        #qrcode-container { display: flex; flex-direction: column; align-items: center; margin: 20px 0; background: #fafafa; padding: 15px; border-radius: 8px; border: 1px solid #eee; }
+        #qrcode { padding: 10px; background: white; border: 1px solid #ddd; margin-bottom: 10px; }
+        .timer { font-size: 14px; color: #e67e22; font-weight: bold; text-align: center; }
+        
+        /* 學生缺席狀態即時面板 */
+        .status-preview-box { background: #f8f9fa; border: 1px solid #e9ecef; border-radius: 6px; padding: 12px; margin-bottom: 15px; font-size: 14px; }
+        .status-preview-box span { font-weight: bold; }
+        
+        /* 後台看板 */
+        .record-item { padding: 12px; border-bottom: 1px solid #eee; display: flex; justify-content: space-between; align-items: center; text-align: left; }
+        .badge { padding: 5px 10px; border-radius: 4px; color: white; font-size: 12px; font-weight: bold; }
+        .badge.success { background: var(--primary); }
+        .badge.danger { background: var(--danger); }
+        .badge.warning { background: var(--warning); color: #333; }
+        .punish-box { color: var(--danger); font-weight: bold; font-size: 13px; margin-top: 5px; background: #fff0f0; padding: 6px 10px; border-left: 4px solid var(--danger); border-radius: 2px; }
+    </style>
+</head>
+<body>
+
+<div class="container" id="main-container">
+    <div class="nav-tabs" id="nav-tabs-bar">
+        <div class="tab active" id="tab-teacher" onclick="switchTab('teacher')">📢 老師投影端</div>
+        <div class="tab" id="tab-student" onclick="switchTab('student')">📱 學生簽到端</div>
+        <div class="tab" id="tab-admin" onclick="switchTab('admin')">📊 後台數據看板</div>
+    </div>
+
+    <div id="teacher-panel" class="panel active">
+        <h2>課堂簽到安全投影幕</h2>
+        <div class="security-banner">
+            🔒 <strong>名單儲存強化：</strong>輸入或修改學生學號名單後，請務必點擊下方的<strong>「儲存名單設定」</strong>按鈕，資料即永久綁定電腦，不怕關閉網頁。
+        </div>
+        
+        <div id="qrcode-container">
+            <div id="qrcode"></div>
+            <div class="timer">⏳ 安全防作弊條碼更新倒數: <span id="countdown">60</span> 秒</div>
+        </div>
+
+        <label>📝 設定本班學生學號座號名單 (多筆請用換行或逗號隔開)：</label>
+        <textarea id="teacher-student-list" placeholder="請在此輸入名單，例如：&#10;31221210&#10;31221211"></textarea>
+        
+        <button class="btn-save" onclick="saveStudentDatabaseManual()">💾 儲存名單設定</button>
+        
+        <label>設定今日簽到截止時間：</label>
+        <input type="time" id="deadline" value="09:10" onchange="updateSystemSettings()">
+    </div>
+
+    <div id="student-panel" class="panel">
+        <h2>學生自主簽到系統</h2>
+        <div id="privileged-indicator" style="display: none;" class="privileged-banner">
+            ⚙️ 本裝置已獲老師授權：【官方公用補簽機】(代簽不受限制)
+        </div>
+        <p style="text-align:center; color:#e74c3c; font-size:14px; margin-bottom: 20px; font-weight: bold;">
+            ⏱️ 今日簽到截止時間：<span id="student-deadline-view">09:10</span>
+        </p>
+        
+        <label>您的學號+座號 (例如：31221210)：</label>
+        <input type="number" id="student-id" placeholder="請輸入學號與座號" pattern="[0-9]*" inputmode="numeric" oninput="checkStudentStatus()">
+        
+        <div class="status-preview-box" id="status-preview-box">
+            請輸入學號座號以驗證您的身份...
+        </div>
+        
+        <input type="hidden" id="mock-scanned-token">
+        <button id="submit-btn" onclick="submitStudentSign()" disabled>送出簽到資料</button>
+    </div>
+
+    <div id="admin-panel" class="panel">
+        <h2>即時出缺席與異常監控</h2>
+        
+        <div class="btn-group">
+            <button id="toggle-privilege-btn" class="btn-info" onclick="toggleDevicePrivilege()">⚙️ 授權本台手機為公用補簽機</button>
+            <button class="btn-danger" onclick="clearTodayLogs()">🗑️ 清空今日簽到紀錄</button>
+        </div>
+        
+        <div id="record-list"></div>
+    </div>
+</div>
+
+<script>
+    let currentToken = "";
+    const REFRESH_SECONDS = 60; 
+    let tokenCountdown = REFRESH_SECONDS;
+    
+    let studentDatabase = {
+        "31221210": { name: "學生 31221210", absentCount: 0 },
+        "31221211": { name: "學生 31221211", absentCount: 1 },
+        "31221212": { name: "學生 31221212", absentCount: 2 }
+    };
+    
+    const punishPool = ["倒回收一星期 ♻️", "當一星期值日生 🧹", "幫全班抬便當一次 🍱", "擦黑板一星期 🧽", "留下來掃地一次 🗑️"];
+    const qrcode = new QRCode(document.getElementById("qrcode"), { width: 220, height: 220 });
+
+    function isStudentMode() {
+        const urlParams = new URLSearchParams(window.location.search);
+        return urlParams.get('role') === 'student';
+    }
+
+    function isDevicePrivileged() {
+        return localStorage.getItem("is_master_helper_device") === "true";
+    }
+
+    function toggleDevicePrivilege() {
+        if (isDevicePrivileged()) {
+            localStorage.removeItem("is_master_helper_device");
+            alert("已取消本裝置的公用機特權，回歸嚴格防作弊模式！");
+        } else {
+            localStorage.setItem("is_master_helper_device", "true");
+            alert("🎉 授權成功！本台手機已成為【公用補簽專用機】。\n現在將這個網址傳給值日生或打開簽到端，即可無上限幫沒手機的同學輸入號碼補簽！");
+        }
+        updatePrivilegeButtonText();
+    }
+
+    function updatePrivilegeButtonText() {
+        const btn = document.getElementById("toggle-privilege-btn");
+        if (!btn) return;
+        if (isDevicePrivileged()) {
+            btn.innerText = "🔒 撤銷本機公用補簽特權";
+            btn.style.background = "#7f8c8d";
+        } else {
+            btn.innerText = "⚙️ 授權本台手機為公用補簽機";
+            btn.style.background = "#3498db";
+        }
+    }
+
+    // 🎬 核心新增：點擊按鈕手動儲存名單，跳出提示並永久鎖定資料
+    function saveStudentDatabaseManual() {
+        const textarea = document.getElementById("teacher-student-list");
+        if (!textarea) return;
+        
+        const text = textarea.value;
+        const tokens = text.split(/[\n, ]+/).map(s => s.trim()).filter(s => s.length > 0);
+        
+        let newDatabase = {};
+        tokens.forEach(id => {
+            if (studentDatabase[id]) {
+                newDatabase[id] = studentDatabase[id];
+            } else {
+                newDatabase[id] = { name: `學生 ${id}`, absentCount: 0 };
+            }
+        });
+        studentDatabase = newDatabase;
+        localStorage.setItem("persistent_student_db", JSON.stringify(studentDatabase));
+        
+        alert(`🎉 名單儲存成功！已成功綁定紀錄共 ${tokens.length} 位同學的學號。下次網頁關閉重開時名單將會自動載入！`);
+    }
+
+    function loadStudentDatabase() {
+        const saved = localStorage.getItem("persistent_student_db");
+        if (saved) {
+            studentDatabase = JSON.parse(saved);
+        }
+        
+        const textarea = document.getElementById("teacher-student-list");
+        if (textarea) {
+            textarea.value = Object.keys(studentDatabase).join("\n");
+        }
+    }
+
+    function clearTodayLogs() {
+        if (confirm("⚠️ 確定要清空今天的簽到面板紀錄嗎？（這不會影響學生的累積未到次數與設定好的名單）")) {
+            localStorage.removeItem("globalSignInLogs");
+            renderAdminDashboard();
+        }
+    }
+
+    function generateDailyQRCode() {
+        currentToken = "SEC_" + Math.random().toString(36).substr(2, 5).toUpperCase();
+        const baseUrl = window.location.href.split('?')[0].split('#')[0];
+        const targetUrl = `${baseUrl}?role=student&token=${currentToken}`;
+        qrcode.makeCode(targetUrl);
+        
+        localStorage.setItem("current_valid_token", currentToken);
+        if (!isStudentMode()) {
+            const mockInput = document.getElementById("mock-scanned-token");
+            if (mockInput) mockInput.value = currentToken;
+        }
+        tokenCountdown = REFRESH_SECONDS; 
+    }
+
+    function updateSystemSettings() {
+        const deadlineInput = document.getElementById("deadline");
+        const studentView = document.getElementById("student-deadline-view");
+        if (deadlineInput && studentView) {
+            studentView.innerText = deadlineInput.value;
+            localStorage.setItem("current_deadline", deadlineInput.value);
+        }
+        generateDailyQRCode();
+    }
+
+    setInterval(() => {
+        tokenCountdown--;
+        const countdownEl = document.getElementById("countdown");
+        if (countdownEl) {
+            countdownEl.innerText = tokenCountdown + " 秒";
+        }
+        if (tokenCountdown <= 0) {
+            generateDailyQRCode();
+        }
+        if (isStudentMode()) {
+            const mockInput = document.getElementById("mock-scanned-token");
+            if (mockInput) mockInput.value = localStorage.getItem("current_valid_token") || "";
+        }
+    }, 1000);
+
+    function checkStudentStatus() {
+        const id = document.getElementById("student-id").value.trim();
+        const previewBox = document.getElementById("status-preview-box");
+        const submitBtn = document.getElementById("submit-btn");
+        
+        if (!id) {
+            previewBox.innerHTML = "請輸入學號座號以驗證您的身份...";
+            previewBox.style.background = "#f8f9fa";
+            previewBox.style.color = "#2c3e50";
+            submitBtn.disabled = true;
+            return;
+        }
+
+        if (!studentDatabase[id]) {
+            previewBox.innerHTML = `<span style="color: var(--danger); font-size: 15px;">❌ 輸入錯誤：查無此學號座號！請重新確認或聯繫老師加入名單。</span>`;
+            previewBox.style.background = "#fff0f0";
+            submitBtn.disabled = true;
+            return;
+        }
+
+        submitBtn.disabled = false;
+        const currentAbsent = studentDatabase[id].absentCount;
+        let htmlContent = `👤 身份確認：<span>${studentDatabase[id].name}</span><br>`;
+        htmlContent += `📊 目前已累積未到：<span style="color: ${currentAbsent >= 2 ? 'var(--danger)' : 'var(--dark)'}; font-size:16px;">${currentAbsent} 次</span><br>`;
+
+        if (currentAbsent === 0) {
+            htmlContent += `<p style="margin-top:5px; color:#2ecc71;">✨ 紀錄優良！請繼續保持。</p>`;
+            previewBox.style.background = "#f4fdf7";
+        } else if (currentAbsent === 1) {
+            htmlContent += `<p style="margin-top:5px; color:#e67e22;">⚠️ 請注意出勤狀況。</p>`;
+            previewBox.style.background = "#fdfbf4";
+        } else if (currentAbsent === 2) {
+            htmlContent += `<p style="margin-top:5px; color:var(--danger); font-weight:bold;">🚨 嚴重警告：再遲到 1 次（滿3次），將分派隨機班務！</p>`;
+            previewBox.style.background = "#fff5f5";
+        } else {
+            htmlContent += `<p style="margin-top:5px; color:var(--danger); font-weight:bold;">☠️ 已達懲罰門檻：本日若再遲到，將直接觸發隨機班務派發！</p>`;
+            previewBox.style.background = "#fff0f0";
+        }
+
+        previewBox.innerHTML = htmlContent;
+    }
+
+    function switchTab(role) {
+        document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+        document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+        document.getElementById(`tab-${role}`).classList.add('active');
+        document.getElementById(`${role}-panel`).classList.add('active');
+        if(role === 'admin') {
+            updatePrivilegeButtonText();
+            renderAdminDashboard();
+        }
+    }
+
+    function submitStudentSign() {
+        const id = document.getElementById("student-id").value.trim();
+        const scannedToken = document.getElementById("mock-scanned-token").value;
+        const latestValidToken = localStorage.getItem("current_valid_token");
+
+        if(!id || !studentDatabase[id]) return alert("❌ 請輸入正確的名單內學號座號！");
+        if(scannedToken !== latestValidToken) {
+            return alert("❌ 簽到失敗：QR Code 已刷新。請重新看前方螢幕掃描！");
+        }
+        
+        const todayKey = "has_signed_today_" + new Date().toLocaleDateString();
+        const deviceBoundUser = localStorage.getItem(todayKey);
+        
+        if (deviceBoundUser && !isDevicePrivileged()) {
+            alert(`❌ 系統阻擋代簽：此裝置今天已為【學號座號 ${deviceBoundUser}】完成簽到！`);
+            logIncident(id, "⚠️ 疑似代簽作弊", `企圖與 ${deviceBoundUser} 共用裝置重複簽到`);
+            return;
+        }
+
+        let logs = JSON.parse(localStorage.getItem("globalSignInLogs")) || [];
+        if(logs.some(log => log.id === id && log.status !== "⚠️ 疑似代簽作弊")) {
+            return alert("⚠️ 該學號今天已經完成簽到了，請勿重複提交！");
+        }
+
+        const now = new Date();
+        const savedDeadline = localStorage.getItem("current_deadline") || "09:10";
+        const deadlineSplit = savedDeadline.split(":");
+        const deadlineDate = new Date();
+        deadlineDate.setHours(deadlineSplit[0], deadlineSplit[1], 0);
+
+        let status = "準時";
+        let assignedPunish = "";
+
+        if (now > deadlineDate) {
+            status = "遲到/未到";
+            studentDatabase[id].absentCount += 1; 
+            localStorage.setItem("persistent_student_db", JSON.stringify(studentDatabase));
+
+            if (studentDatabase[id].absentCount >= 3) {
+                assignedPunish = punishPool[Math.floor(Math.random() * punishPool.length)];
+            }
+        }
+
+        if (!isDevicePrivileged()) {
+            localStorage.setItem(todayKey, id);
+        }
+
+        let securityNote = isDevicePrivileged() ? "⚙️ 老師/幹部特權裝置代簽" : "學號驗證相符・硬體正常";
+
+        logs.push({
+            id: id,
+            name: studentDatabase[id].name,
+            time: now.toLocaleTimeString(),
+            status: status,
+            absentCount: studentDatabase[id].absentCount,
+            punish: assignedPunish,
+            note: securityNote
+        });
+        localStorage.setItem("globalSignInLogs", JSON.stringify(logs));
+
+        if (assignedPunish) {
+            alert(`⚠️ 補簽成功（${status}）！已累計滿 ${studentDatabase[id].absentCount} 次未到，系統隨機派出班務活：\n\n🎯 【${assignedPunish}】`);
+        } else {
+            alert(`🎉 簽到成功！狀態：${status}`);
+        }
+
+        if (isDevicePrivileged()) {
+            document.getElementById("student-id").value = "";
+            checkStudentStatus(); 
+            alert("👍 已成功為該同學完成補簽！本公用機已自動解鎖，請下一位無手機同學繼續輸入。");
+        } else {
+            document.getElementById("main-container").innerHTML = "<h2 style='color:var(--primary); text-align:center; margin-top:40px;'>🎉 簽到成功</h2><p style='text-align:center; color:#666;'>您的出席紀錄已傳送至老師後台，請收起手機專心上課囉！</p>";
+        }
+    }
+
+    function logIncident(id, status, errorMsg) {
+        let logs = JSON.parse(localStorage.getItem("globalSignInLogs")) || [];
+        logs.push({
+            id: id,
+            name: studentDatabase[id] ? studentDatabase[id].name : `未知外來人員`,
+            time: new Date().toLocaleTimeString(),
+            status: status,
+            absentCount: "-",
+            punish: "",
+            note: errorMsg
+        });
+        localStorage.setItem("globalSignInLogs", JSON.stringify(logs));
+        document.getElementById("main-container").innerHTML = "<h2 style='color:var(--danger); text-align:center; margin-top:40px;'>❌ 簽到遭系統阻擋</h2><p style='text-align:center; color:#666;'>偵測到單一裝置重複代簽異常行為，已通報管理員。</p>";
+    }
+
+    function renderAdminDashboard() {
+        const logs = JSON.parse(localStorage.getItem("globalSignInLogs")) || [];
+        const listContainer = document.getElementById("record-list");
+        if (!listContainer) return;
+        
+        listContainer.innerHTML = "<h3>即時監控面板 (最新動態)</h3>";
+
+        if(logs.length === 0) {
+            listContainer.innerHTML += "<p style='text-align:center;color:#999;padding:30px;'>目前系統無任何安全警報或簽到資料</p>";
+            return;
+        }
+
+        [...logs].reverse().forEach(log => {
+            const item = document.createElement("div");
+            item.className = "record-item";
+            let isCheat = log.status.includes("作弊");
+            let isPrivileged = log.note.includes("特權");
+            let badgeClass = log.status === '準時' ? 'success' : (isCheat ? 'danger' : 'warning');
+            
+            item.innerHTML = `
+                <div style="width: 100%;">
+                    <strong>學號座號 ${log.id}</strong> 
+                    <small style="color:#888;">於 ${log.time}</small>
+                    <span class="badge ${badgeClass}" style="float: right;">${log.status}</span>
+                    ${log.punish ? `<div class="punish-box">🚨 累積滿 3 次！隨機處罰：${log.punish}</div>` : ''}
+                    <div style="color: ${isPrivileged ? 'var(--info)' : '#666'}; font-size:12px; margin-top:3px; font-weight: ${isPrivileged ? 'bold' : 'normal'};">安全標籤: ${log.note}</div>
+                </div>
+            `;
+            listContainer.appendChild(item);
+        });
+    }
+
+    window.onload = function() {
+        loadStudentDatabase();
+
+        if (isStudentMode()) {
+            const urlParams = new URLSearchParams(window.location.search);
+            const initialToken = urlParams.get('token') || "";
+            const studentPanelHtml = document.getElementById("student-panel").innerHTML;
+            const currentDeadline = localStorage.getItem("current_deadline") || "09:10";
+
+            document.body.innerHTML = `
+                <div class="container" style="margin-top: 20px;">
+                    <div id="student-panel" class="panel active">${studentPanelHtml}</div>
+                </div>
+            `;
+
+            document.getElementById("student-deadline-view").innerText = currentDeadline;
+            document.getElementById("mock-scanned-token").value = initialToken;
+            
+            if (isDevicePrivileged()) {
+                document.getElementById("privileged-indicator").style.display = "block";
+            }
+        } else {
+            const savedDeadline = localStorage.getItem("current_deadline") || "09:10";
+            const deadlineInput = document.getElementById("deadline");
+            if (deadlineInput) deadlineInput.value = savedDeadline;
+
+            generateDailyQRCode();
+            updateSystemSettings();
+            updatePrivilegeButtonText();
+            
+            setInterval(renderAdminDashboard, 1000);
+        }
+    };
+</script>
+
+</body>
+</html>
